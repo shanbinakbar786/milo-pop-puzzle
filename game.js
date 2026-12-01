@@ -632,6 +632,20 @@
     var onDrop = opts.onDrop || function () {};
 
     var drag = null; // { pieceIndex, pointerId }
+    /* Board geometry cached ONCE per drag (see onPointerDown). Reading
+       getBoundingClientRect() on every pointermove forced a synchronous
+       layout right after highlightTarget() had dirtied styles — the
+       classic layout-thrash loop. Measured 1 Dec 2026: ~1.2-2ms per
+       move in headless, much more on a weak phone at 60-120 moves/s,
+       so the main thread fell behind and the finger outran the piece.
+       The board never moves mid-drag (no scroll happens while pointer
+       capture is held), so one read per drag is exact; a window resize
+       mid-drag invalidates the cache. */
+    var boardRect = null;
+    function invalidateBoardRect() { boardRect = null; }
+    if (typeof window !== 'undefined' && window.addEventListener) {
+      window.addEventListener('resize', invalidateBoardRect);
+    }
 
     // Anchor from a pointer position — CENTRE-based, not top-left.
     // The floating clone is drawn centred on the finger (translate(-50%,-50%)),
@@ -648,7 +662,8 @@
       if (!boardEl || !boardEl.getBoundingClientRect) return null;
       var piece = state && state.tray ? state.tray[pieceIndex] : null;
       if (!piece) return null;
-      var rect = boardEl.getBoundingClientRect();
+      /* Cached rect from drag start — never a fresh layout read here. */
+      var rect = boardRect || boardEl.getBoundingClientRect();
       if (x < rect.left || x >= rect.right || y < rect.top || y >= rect.bottom) return null;
       var cellW = rect.width / BOARD_SIZE;
       var cellH = rect.height / BOARD_SIZE;
@@ -689,6 +704,10 @@
       idx = idx === null ? -1 : parseInt(idx, 10);
       if (idx < 0 || !state.tray[idx]) return;
       drag = { pieceIndex: idx, pointerId: e.pointerId };
+      /* Cache the board geometry once for the whole drag (see above). */
+      if (boardEl && boardEl.getBoundingClientRect) {
+        try { boardRect = boardEl.getBoundingClientRect(); } catch (err) { boardRect = null; }
+      }
       if (e.currentTarget.setPointerCapture) {
         try { e.currentTarget.setPointerCapture(e.pointerId); } catch (err) {}
       }

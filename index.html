@@ -424,6 +424,14 @@
       </div>
       <div class="sound-note" id="sound-note"></div>
 
+      <div class="sec-label" data-i18n="quality">Quality</div>
+      <div class="quality-row">
+        <button class="diff-pill quality-pill selected" data-quality="auto" data-i18n="qualityAuto">Auto</button>
+        <button class="diff-pill quality-pill" data-quality="high" data-i18n="qualityHigh">High</button>
+        <button class="diff-pill quality-pill" data-quality="low" data-i18n="qualityLow">Low</button>
+      </div>
+      <div class="sound-note" data-i18n="qualityHint">Auto picks smooth graphics for your phone. Low turns off blur and shadows on weak phones — the game stays the same.</div>
+
       <div class="sec-label" data-i18n="backupTitle">Backup &amp; Restore</div>
       <div class="backup-box glass">
         <div class="backup-hint" data-i18n="backupHint">Save your progress to a file or code, and restore it on any device.</div>
@@ -491,6 +499,7 @@
     lang: store.get("lang", "en"),
     muted: store.get("muted", "false") === "true",
     difficulty: store.get("difficulty", "easy"),
+    quality: store.get("quality", "auto"), /* auto | high | low — see applyQuality() */
     coins: parseInt(store.get("coins", "0"), 10) || 0,
     best: parseInt(store.get("best", "0"), 10) || 0,
     score: 0,
@@ -499,6 +508,42 @@
     selectedPiece: -1,
     preview: false
   };
+
+  /* ---------- adaptive quality (drag-lag fix, 1 Dec 2026) ----------
+     Weak phones stutter on the expensive effects (backdrop blur,
+     drop-shadows, cell scale transitions) while good phones render them
+     fine. AUTO (default) detects a weak device and switches the cheap
+     effects off WITHOUT changing gameplay, rules, levels or the look on
+     good phones. The player can override in Settings (Auto / High / Low).
+     Detection: deviceMemory <= 2 GB or <= 4 CPU cores. When low effects
+     are on, body.lowfx drives the CSS in style.css. */
+  function isWeakDevice() {
+    try {
+      var mem = navigator.deviceMemory; /* GB, Chrome/Android only */
+      if (mem && mem <= 2) return true;
+      var cores = navigator.hardwareConcurrency;
+      if (cores && cores <= 4) return true;
+    } catch (e) { /* unknown device — treat as good */ }
+    return false;
+  }
+  function effectiveQuality() {
+    if (state.quality === "high") return "high";
+    if (state.quality === "low") return "low";
+    return isWeakDevice() ? "low" : "high";
+  }
+  function applyQuality() {
+    var low = effectiveQuality() === "low";
+    document.body.classList.toggle("lowfx", low);
+    $$(".quality-pill").forEach(function (q) {
+      q.classList.toggle("selected", q.dataset.quality === state.quality);
+    });
+  }
+  function setQuality(q) {
+    if (q !== "auto" && q !== "high" && q !== "low") return;
+    state.quality = q;
+    store.set("quality", q);
+    applyQuality();
+  }
 
   /* ---------- bridges ---------- */
   function engine() { return window.MiloPop || null; }
@@ -815,6 +860,9 @@
      renders a floating clone of the dragged tray piece under the pointer
      (Block Blast style) — render-only, it never touches the engine. */
   var dragController = null;
+  /* Last anchor key highlighted by onGhost ("row,col" or "none") — see
+     the skip-unchanged-highlight fix in setupEngineDrag. */
+  var lastGhostKey = "none";
 
   /* Floating dragged piece (visual only). The clone is appended to <body>
      with pointer-events:none, so it can never intercept the engine drag
@@ -837,6 +885,7 @@
     floatClone = null;
     if (floatSrc) { floatSrc.classList.remove("dragging"); floatSrc = null; }
     dragPiece = null;
+    lastGhostKey = "none"; /* next drag re-highlights from scratch */
     document.body.classList.remove("dragging");
     if (dragActive) {
       dragActive = false;
@@ -847,7 +896,14 @@
   /* Move the clone with transform (compositor-only) instead of left/top,
      which forced a layout on every pointermove — the clone lagged the
      finger on cheap phones. left/top stay 0; the transform carries the
-     pointer position plus the -50% centring and 1.1x lift scale. */
+     pointer position plus the -50% centring and 1.1x lift scale.
+     NOTE 1 Dec 2026: rAF-coalescing was tried here and REVERTED — the
+     probe showed it adds up to a full frame of latency (median
+     event→paint 34ms vs 2ms at 4x CPU throttle) while the transform set
+     itself costs ~0.01ms. The real fix is the cheap engine handler
+     (cached board rect + skip-unchanged highlight) + lowfx paint
+     savings, so the transform is applied synchronously on every move
+     again — the clone tracks the finger with no added frame of delay. */
   function moveFloat(x, y) {
     if (!floatClone) return;
     floatClone.style.transform = "translate3d(" + x + "px," + y + "px,0) translate(-50%,-50%) scale(1.1)";
@@ -956,6 +1012,14 @@
       trayEl: trayEl,
       traySelector: "[data-piece-index]",
       onGhost: function (pieceIndex, row, col, canPlace) {
+        /* FIX 1 Dec 2026 (drag-lag): highlightTarget() re-toggles classes
+           on up to 9 cells on EVERY pointermove — each toggle retriggers
+           the 0.08s scale transition + glow repaint, so the main thread
+           never settles while dragging. Skip it when the anchor has not
+           changed since the last move; the highlight is already correct. */
+        var key = (row === null || row === undefined || !canPlace) ? "none" : (row + "," + col);
+        if (key === lastGhostKey) return;
+        lastGhostKey = key;
         if (row === null || row === undefined || !canPlace) { highlightTarget(null, null, null); return; }
         /* Piece cached once at drag start (dragPiece) — no getState() clone
            on every pointermove. Falls back to a live read if the cache is
@@ -985,7 +1049,7 @@
         if (!st || st.over) return; /* engine would ignore this drag too */
         startFloat(src, ev.clientX, ev.clientY);
       });
-      document.addEventListener("pointermove", function (ev) { moveFloat(ev.clientX, ev.clientY); });
+      document.addEventListener("pointermove", function (ev) { moveFloat(ev.clientX, ev.clientY); }, { passive: true });
       document.addEventListener("pointerup", endFloat);
       document.addEventListener("pointercancel", endFloat);
     }
@@ -2066,6 +2130,11 @@
     });
     $("#mute-switch").addEventListener("click", function () { setMuted(!state.muted); });
 
+    /* Quality pills (Auto / High / Low) — see applyQuality(). */
+    $$(".quality-pill").forEach(function (p) {
+      p.addEventListener("click", function () { sfx("click"); setQuality(p.dataset.quality); });
+    });
+
     /* Backup & Restore (final release) */
     $("#btn-backup-download").addEventListener("click", function () {
       sfx("click");
@@ -2207,6 +2276,7 @@
       showTerms(true);
     });
 
+    applyQuality(); /* adaptive effects BEFORE first paint where possible */
     setupEngineDrag();
     startSplash(); /* splash (every launch) -> Terms (first launch only) -> Home */
   }

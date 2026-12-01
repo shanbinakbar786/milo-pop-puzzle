@@ -522,9 +522,32 @@ body::after {
   margin: 0;
   pointer-events: none;
   transform: translate(-50%, -50%) scale(1.1);
+  will-change: transform;
   filter: drop-shadow(0 14px 18px rgba(10, 2, 35, 0.55));
   cursor: grabbing;
 }
+/* ---------- low-effects mode (adaptive quality, 1 Dec 2026) ----------
+   body.lowfx is set when Settings > Quality is Low, or Auto detects a
+   weak phone (<=2 GB RAM or <=4 cores). Gameplay, rules, levels and the
+   look on good phones are UNCHANGED — only the expensive paint effects
+   go: backdrop blur (re-blurs on every repaint under it), the clone's
+   drop-shadow (repainted on every drag frame), and the cell scale
+   transition (retriggered on every pointermove by the highlight).
+   The glass panels keep their translucent background, so the layout
+   and colours stay the same — only the blur/shine cost disappears. */
+body.lowfx .glass,
+body.lowfx .icon-btn,
+body.lowfx .coin-pill,
+body.lowfx .modal-backdrop { backdrop-filter: none; -webkit-backdrop-filter: none; }
+body.lowfx .drag-float { filter: none; }
+body.lowfx .cell { transition: none; }
+body.lowfx .cell.preview-target { transform: none; }
+/* Pause the infinite decorative animations on weak phones (trophy glow,
+   badge shine, tutorial bob). One-shot feedback (pop, combo, stars) keeps
+   playing — it is brief and tied to the game, not a background cost. */
+body.lowfx .trophy,
+body.lowfx .best-badge.show,
+body.lowfx .tut-hand { animation: none !important; }
 /* While a piece is being dragged, pause infinite CSS animations
    (tutorial hand bob, map pulse, trophy glow, badge shine) so nothing
    repaints under the finger on a cheap phone. Static look unchanged;
