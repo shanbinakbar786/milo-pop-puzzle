@@ -2,5 +2,3 @@ User-agent: *
 Allow: /
 
 Sitemap: https://shanbinakbar786.github.io/milo-pop-puzzle/sitemap.xml
-
-
